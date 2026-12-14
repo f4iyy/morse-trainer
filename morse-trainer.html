@@ -89,7 +89,8 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px}
 #inp::placeholder{letter-spacing:.02em;font-weight:400;font-size:.9rem;text-transform:none;color:var(--overlay)}
 #inp:focus{outline:none;border-color:var(--accent)}
 .go{border:0;border-radius:12px;background:var(--accent);color:var(--accent-ink);font-weight:700;padding:0 18px;white-space:nowrap}
-.go:hover{filter:brightness(1.07)}
+.go:hover:not(:disabled){filter:brightness(1.07)}
+.go:disabled{opacity:.45;cursor:default}
 .links{display:flex;gap:18px;font-size:.82rem}
 .links button{background:none;border:0;padding:4px 2px;color:var(--sub)}
 .links button:hover{color:var(--text)}
@@ -217,10 +218,14 @@ input[type=range]{width:100%;margin:0;height:22px;background:none;accent-color:v
   var FLAGS={
     fr:'<rect width="8" height="16" fill="#0055A4"/><rect x="8" width="8" height="16" fill="#fff"/><rect x="16" width="8" height="16" fill="#EF4135"/>',
     en:'<rect width="24" height="16" fill="#012169"/><path d="M0 0L24 16M24 0L0 16" stroke="#fff" stroke-width="3.2"/><path d="M0 0L24 16M24 0L0 16" stroke="#C8102E" stroke-width="1.2"/><path d="M12 0V16M0 8H24" stroke="#fff" stroke-width="5.5"/><path d="M12 0V16M0 8H24" stroke="#C8102E" stroke-width="3.2"/>'};
-  var DEF={wpm:20,fw:12,hz:600,vol:60,session:1,type:"auto",call:""};
+  var DEF={wpm:20,fw:15,hz:600,vol:60,session:1,type:"auto",call:""};
   var S=Object.assign({},DEF);
-  try{var sv=JSON.parse(localStorage.getItem("morse-set2")||"null");if(sv)Object.assign(S,sv)}catch(e){}
-  function save(){try{localStorage.setItem("morse-set2",JSON.stringify(S))}catch(e){}}
+  try{
+    var sv=JSON.parse(localStorage.getItem("morse-set3")||"null");
+    if(!sv){sv=JSON.parse(localStorage.getItem("morse-set2")||"null");if(sv){delete sv.wpm;delete sv.fw}}
+    if(sv)Object.assign(S,sv);
+  }catch(e){}
+  function save(){try{localStorage.setItem("morse-set3",JSON.stringify(S))}catch(e){}}
 
   /* theme */
   var root=document.documentElement,tbtn=$("theme");
@@ -277,15 +282,15 @@ input[type=range]{width:100%;margin:0;height:22px;background:none;accent-color:v
   $("next").onclick=function(){S.session++;resetStage();save();paintPicker();reset()};
 
   /* audio */
-  var ctx=null,cur=null,raf=0,events=[];
+  var ctx=null,cur=null,raf=0,loopT=0,events=[];
   function ac(){if(!ctx){var C=window.AudioContext||window.webkitAudioContext;ctx=new C()}if(ctx.state==="suspended")ctx.resume();return ctx}
   function stopAudio(){
     if(cur){try{cur.g.gain.cancelScheduledValues(0);cur.g.gain.value=0;cur.o.stop()}catch(e){}cur=null}
-    cancelAnimationFrame(raf);events=[];$("pulse").classList.remove("on");
+    cancelAnimationFrame(raf);clearTimeout(loopT);events=[];$("pulse").classList.remove("on");
   }
   function tokens(s){return s.match(/<[A-Z]+>|[^\s]/g)||[]}
-  function play(text){
-    stopAudio();
+  function play(text,reps){
+    stopAudio();reps=reps||1;
     var c=ac(),dot=1.2/S.wpm,fwUnit=dot;
     if(S.fw<S.wpm)fwUnit=(60*S.wpm-37.2*S.fw)/(19*S.wpm*S.fw);
     var o=c.createOscillator(),g=c.createGain();
@@ -293,6 +298,8 @@ input[type=range]{width:100%;margin:0;height:22px;background:none;accent-color:v
     var vol=Math.pow(S.vol/100,2)*0.5,t=c.currentTime+0.35,ramp=0.005;
     o.start(t-0.3);events=[];
     var words=text.split(/\s+/).filter(Boolean);
+    for(var r=0;r<reps;r++){
+    if(r>0)t+=Math.max(1,fwUnit*14);
     words.forEach(function(w,wi){
       var tk=tokens(w);
       tk.forEach(function(ch,ci){
@@ -308,8 +315,13 @@ input[type=range]{width:100%;margin:0;height:22px;background:none;accent-color:v
       });
       if(wi<words.length-1)t+=fwUnit*7;
     });
+    }
     o.stop(t+0.2);
-    cur={o:o,g:g};var end=t;
+    cur={o:o,g:g};var end=t,ms=(end-c.currentTime)*1000;
+    /* listening: repeat the element until a non-empty answer is validated.
+       result: once the playback (3 repeats after an error) is over, move on by itself. */
+    if(state==="listen"&&text===target)loopT=setTimeout(function(){if(state==="listen"&&text===target)play(target)},ms+1200);
+    else if(state==="result")loopT=setTimeout(function(){if(state==="result")start()},ms+900);
     (function tick(){
       var now=c.currentTime,on=false;
       for(var i=0;i<events.length;i++){if(now>=events[i][0]&&now<events[i][1]){on=true;break}}
@@ -329,7 +341,7 @@ input[type=range]{width:100%;margin:0;height:22px;background:none;accent-color:v
     return m.replace(/\[your callsign\]/g,S.call||"N0CALL");
   }
   function sizeClass(n){return n>60?"l":n>14?"m":""}
-  function setButton(){go.textContent=state==="idle"?t("start"):state==="listen"?t("check"):t("next")}
+  function setButton(){go.textContent=state==="idle"?t("start"):state==="listen"?t("check"):t("next");go.disabled=state==="result"}
   function paintStats(){
     var pct=chTotal?Math.round(100*chRight/chTotal):null;
     $("stats").innerHTML="<b>"+total+"</b> "+t("messages")+(pct===null?"":" · <b>"+pct+"%</b><span class=long> · "+t("streak")+" <b>"+streak+"</b></span>");
@@ -386,8 +398,16 @@ input[type=range]{width:100%;margin:0;height:22px;background:none;accent-color:v
       paintProg();
     }
     $("typed").textContent=note;
+    inp.focus();
+    if(perfect)loopT=setTimeout(function(){if(state==="result")start()},900);
+    else play(target,3);
   }
-  function advance(){if(state==="idle"||state==="result")start();else check(false)}
+  function advance(){
+    if(state==="idle")start();
+    else if(state==="result")return;
+    else if(inp.value.trim())check(false);
+    else{play(target);inp.focus()}
+  }
   $("form").addEventListener("submit",function(e){e.preventDefault();ac();advance()});
   $("pulse").onclick=function(){ac();if(state==="idle"||state==="result")start();else play(target)};
   $("replay").onclick=function(){ac();if(state!=="idle"){play(target);if(state==="listen")inp.focus()}};
